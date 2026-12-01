@@ -6,15 +6,15 @@ This plan is based on [`SPEC.md`](./SPEC.md) and [`DESIGN.md`](./DESIGN.md). Mil
 
 ### M1 — Walking skeleton: deployed app, database, health, and auth
 
-- **Goal:** A new checkout builds, migrates PostgreSQL, exposes health and secure signup/login/logout, and deploys a demonstrable authenticated app to a staging environment.
-- **Features:** Express/TypeScript repository and scripts; Docker Compose local PostgreSQL/Redis with documented local-only development credentials; versioned initial schema for users and sessions; migration runner; liveness/readiness endpoints; password hashing, server-side sessions, secure cookies, CSRF and auth rate limits; baseline structured request logs, request IDs, security headers; CI build/lint/typecheck/tests and Render staging deployment; basic OpenTelemetry export; README and environment template.
-- **Tests:** Clean-start migration and app startup; signup/login/logout success and invalid input; duplicate email and generic wrong-credential response; unauthenticated access to protected test route; cookie flags, CSRF rejection, lockout/rate limit, session revocation; DB unavailable readiness and safe errors; secret/log redaction. Verify deploy and health endpoint.
+- **Goal:** A new checkout builds, applies Prisma migrations to PostgreSQL, exposes health and secure signup/login/logout, and deploys a demonstrable authenticated app to a staging environment backed by managed PostgreSQL.
+- **Features:** Express/TypeScript repository and scripts; Docker Compose local PostgreSQL/Redis with documented local-only development credentials; Prisma schema and versioned migrations for users and sessions; liveness/readiness endpoints; password hashing, server-side sessions, secure cookies, CSRF and auth rate limits; baseline structured request logs, request IDs, security headers; CI build/lint/typecheck/tests and Render staging deployment using managed PostgreSQL; basic OpenTelemetry export; README and environment template.
+- **Tests:** Clean-start Prisma migration and app startup against real PostgreSQL; signup/login/logout success and invalid input; duplicate email and generic wrong-credential response; unauthenticated access to protected test route; cookie flags, CSRF rejection, lockout/rate limit, session revocation; DB unavailable readiness and safe errors; secret/log redaction. Verify deploy and health endpoint.
 - **Done means:** CI is green; typecheck/lint/security dependency check pass; migration works from an empty DB; staging deployment is live and demonstrable; operational run and rollback notes are documented.
 - **Depends on:** None.
 - **Wave:** 1.
 - **Parallel-safe with:** none.
-- **Owns:** repository root setup (`package.json`, lockfile, `tsconfig`, lint/test config, Dockerfile, `docker-compose.yml`, `.env.example`, CI workflow); `src/app`, `src/config`, `src/db`, `src/auth`, `src/health`, `src/middleware/{errors,request-id,security}`; `migrations/0001_*`; `tests/auth`, `tests/health`; `README.md`; Render service/bootstrap configuration.
-- **Contracts consumed / produced:** Consumes SPEC.md and DESIGN.md. Produces runtime/config conventions, migration runner, error envelope, request-ID behavior, session cookie/CSRF policy, health contract, auth endpoints and `users`/`sessions` schema. These become frozen before M2.
+- **Owns:** repository root setup (`package.json`, lockfile, `tsconfig`, lint/test config, Dockerfile, `docker-compose.yml`, `.env.example`, CI workflow); `src/app`, `src/config`, `src/db`, `src/auth`, `src/health`, `src/middleware/{errors,request-id,security}`; `prisma/schema.prisma`, `prisma/migrations/0001_*`; `tests/auth`, `tests/health`; `README.md`; Render service/bootstrap configuration.
+- **Contracts consumed / produced:** Consumes SPEC.md and DESIGN.md. Produces runtime/config conventions, Prisma schema and migration conventions, error envelope, request-ID behavior, session cookie/CSRF policy, health contract, auth endpoints and `users`/`sessions` schema. These become frozen before M2.
 
 ### M2 — Link management API and ownership model
 
@@ -25,7 +25,7 @@ This plan is based on [`SPEC.md`](./SPEC.md) and [`DESIGN.md`](./DESIGN.md). Mil
 - **Depends on:** M1.
 - **Wave:** 2.
 - **Parallel-safe with:** none; link schema, API contract, and shared domain types are foundational.
-- **Owns:** `src/links`, `src/api/v1/links*`, `src/validation/links*`, `src/idempotency`; `migrations/0002_links*`; `tests/links`; `openapi/links*`.
+- **Owns:** `src/links`, `src/api/v1/links*`, `src/validation/links*`, `src/idempotency`; `prisma/migrations/0002_links*`; `tests/links`; `openapi/links*`.
 - **Contracts consumed / produced:** Consumes M1 auth/session, error and config contracts. Produces `links` schema, ownership/query rules, create/list/delete API schemas, cursor format, and link validation types; these are frozen before M3/M4.
 
 ### M3 — Redirect, cache, and asynchronous click counts
@@ -37,7 +37,7 @@ This plan is based on [`SPEC.md`](./SPEC.md) and [`DESIGN.md`](./DESIGN.md). Mil
 - **Depends on:** M2 (link schema and redirect code contract).
 - **Wave:** 3.
 - **Parallel-safe with:** M4. M3 owns redirect/backend worker modules and migration only if a click dedup table is required; M4 owns frontend modules only. Shared contracts are frozen.
-- **Owns:** `src/redirect`, `src/cache`, `src/clicks`, `src/rate-limit/redirect*`; `migrations/0003_click_dedup*` only if needed and reserved before the wave; `tests/redirect`, `tests/clicks`, `tests/performance/redirect*`.
+- **Owns:** `src/redirect`, `src/cache`, `src/clicks`, `src/rate-limit/redirect*`; `prisma/migrations/0003_click_dedup*` only if needed and reserved before the wave; `tests/redirect`, `tests/clicks`, `tests/performance/redirect*`.
 - **Contracts consumed / produced:** Consumes frozen M2 `links` model and `GET /{code}` semantics. Produces internal click-event format, Redis key/stream conventions, redirect metrics; no public API changes without a sequential contract change.
 
 ### M4 — User interface and complete user journey
@@ -94,7 +94,7 @@ Contracts are merged in the sequential milestone before dependent work starts:
 | Contract | Defined in | Frozen before |
 |---|---|---|
 | Node/Express runtime, scripts, env/config names, error envelope, request ID, CSRF/session behavior, health paths | M1 | M2 and all later work |
-| `users`/`sessions` schema, migration convention, database access boundary | M1 | M2 and all later work |
+| `users`/`sessions` schema, Prisma migration convention, database access boundary | M1 | M2 and all later work |
 | `links` schema, indexes, soft-delete semantics, ownership query rule, code/alias and expiry rules | M2 | M3/M4 wave |
 | `/api/v1` OpenAPI auth/link endpoints, validation/error responses, cursor structure, idempotency semantics | M1/M2 | M3/M4 wave |
 | Public redirect behavior `GET /{code}` and cache fields including expiry/deletion handling | M2 (contract), M3 (implementation) | M3/M4 wave |
@@ -150,7 +150,7 @@ M1 must come first because it establishes the repo, CI, migrations, runtime, aut
 
 - **Hardest / highest learning:** M3 cache invalidation/expiry races, click-stream delivery semantics, and redirect p95 under load; M1 proves deploy/runtime/provider assumptions early.
 - Redis Stream retention is 24 hours by design; failover or long DB outage can lose a small number of clicks. Confirm operational alerts and stream persistence before M3.
-- Render database/Redis topology, Grafana-compatible OTLP endpoint, and credentials remain to be supplied before implementation. Use local Compose defaults until then; do not fabricate production secrets. The backup default is provider-managed encrypted daily backups retained for seven days.
+- Render managed PostgreSQL/Redis topology, Grafana-compatible OTLP endpoint, and credentials remain to be supplied before deployment. Use local Compose defaults for development and CI until then; do not fabricate production secrets. The backup default is provider-managed encrypted daily backups retained for seven days.
 - The performance target depends on instance size, region, Redis/DB locality, and representative load shape. Measure in staging before claiming target attainment.
 - Parallel risks are UI/API contract drift, undocumented shared config edits, and migration collision. Contract freeze and disjoint Owns constrain these; any shared change stops the wave for sequential resolution.
 
@@ -160,7 +160,7 @@ Teams/workspaces/tenant administration, roles beyond normal user, QR codes, prev
 
 ## 9. Open questions
 
-- Before M1 production deployment, provide PostgreSQL and Redis providers/credentials, Render account/service access, and OpenTelemetry/Grafana exporter credentials. Supply the exact domain and DNS details before deployment configuration; keep local development domain-agnostic.
+- Before M1 staging deployment, provide Render managed PostgreSQL/Redis credentials, Render account/service access, and OpenTelemetry/Grafana exporter credentials. Supply the exact domain and DNS details before deployment configuration; keep local development domain-agnostic.
 - **ASSUMPTION:** Use provider-managed encrypted daily database backups with seven-day retention; revise if recovery requirements call for a longer window or separate backup target.
 - GitHub Actions is the CI provider; use Render's GitHub integration or deploy hooks for deployment.
 - Express serves the UI and API from one origin, using static assets unless implementation gives a concrete reason for server rendering.
@@ -172,8 +172,8 @@ Before every parallel wave, the listed contracts and files are frozen. Parallel 
 | Wave | Exact frozen files/contracts | Parallel work allowed |
 |---|---|---|
 | 1 | None; M1 establishes foundation. | None. |
-| 2 | `package.json`, lockfile, `tsconfig.json`, lint/test config, `.env.example`, `src/config/**`, `src/db/**`, `src/auth/**`, `src/middleware/errors*`, `src/middleware/request-id*`, `migrations/0001_*`, health/auth OpenAPI contract | M2 may add link-owned files and migration 0002 only. |
-| 3 | All M1 files plus `src/links/**`, `src/api/v1/links*`, `src/validation/links*`, `src/idempotency/**`, `migrations/0002_*`, `openapi/**`, shared types, API errors, env/config, package/lockfile | M3 and M4 own disjoint backend redirect vs frontend modules. No shared edits. |
+| 2 | `package.json`, lockfile, `tsconfig.json`, lint/test config, `.env.example`, `src/config/**`, `src/db/**`, `src/auth/**`, `src/middleware/errors*`, `src/middleware/request-id*`, `prisma/schema.prisma`, `prisma/migrations/0001_*`, health/auth OpenAPI contract | M2 may add link-owned files and Prisma migration 0002 only. |
+| 3 | All M1 files plus `src/links/**`, `src/api/v1/links*`, `src/validation/links*`, `src/idempotency/**`, `prisma/migrations/0002_*`, `openapi/**`, shared types, API errors, env/config, package/lockfile | M3 and M4 own disjoint backend redirect vs frontend modules. No shared edits. |
 | 4 | All merged application contracts, migration history, `package.json`/lockfile, OpenAPI, shared types, config schema | M5 owns hardening/ops/test additions; any schema/API behavior change must be split into a sequential follow-up contract change. |
 
 If exact paths differ after M1 establishes the repo, update this section in a sequential plan revision before launching parallel work.
@@ -191,9 +191,9 @@ Every parallel milestone gets its own worktree and branch `m<NN>-<short-name>` f
 
 | Wave / milestone | Worktree and branch | Env values available to agent | Exact kickoff scope |
 |---|---|---|---|
-| W1 / M1 | `.worktrees/m01-skeleton`, `m01-skeleton` | Local placeholder `PORT`, `DATABASE_URL`, `REDIS_URL`, `SESSION_SECRET`; no production secrets in branch. Render/OTLP credentials injected through protected environment when supplied. | Establish repo, CI, Compose, schema/migrations, auth, health, baseline logs/traces, and deployed staging skeleton. Own only M1 paths. |
-| W2 / M2 | `.worktrees/m02-links`, `m02-links` | Per-worktree local DB/Redis URLs and port; session secret; no production credentials. | Implement link persistence/API/validation/tests/OpenAPI using M1 contracts. Own only M2 paths and reserved migration 0002. |
-| W3 / M3 | `.worktrees/m03-redirect`, `m03-redirect` | Per-worktree local `DATABASE_URL`, `REDIS_URL`, `PORT`; click stream local; no provider secrets. | Implement redirect/cache/click worker/load checks. Do not edit frozen shared contracts/config or M4 paths. |
+| W1 / M1 | `.worktrees/m01-skeleton`, `m01-skeleton` | Local placeholder `PORT`, PostgreSQL `DATABASE_URL`, `REDIS_URL`, `SESSION_SECRET`; no production secrets in branch. Render managed PostgreSQL/Redis and OTLP credentials injected through protected environment when supplied. | Establish repo, CI, Compose, Prisma schema/migrations, auth, health, baseline logs/traces, and deployed staging skeleton. Own only M1 paths. |
+| W2 / M2 | `.worktrees/m02-links`, `m02-links` | Per-worktree local PostgreSQL/Redis URLs and port; session secret; no production credentials. | Implement link persistence/API/validation/tests/OpenAPI using M1 contracts. Own only M2 paths and reserved Prisma migration 0002. |
+| W3 / M3 | `.worktrees/m03-redirect`, `m03-redirect` | Per-worktree local PostgreSQL `DATABASE_URL`, `REDIS_URL`, `PORT`; click stream local; no provider secrets. | Implement redirect/cache/click worker/load checks. Do not edit frozen shared contracts/config or M4 paths. |
 | W3 / M4 | `.worktrees/m04-ui`, `m04-ui` | Per-worktree `PORT`, local API base URL, test account fixture only; no production secrets. | Implement UI screens and browser E2E against frozen API. Do not edit API, shared types, config, migrations, package files, or M3 paths. |
 | W4 / M5 | `.worktrees/m05-hardening`, `m05-hardening` | Protected staging credentials as needed; isolated test DB/Redis; no `.env` reads or credential commits. | Run acceptance hardening, backup/restore drill, failure/load checks, runbooks, and production readiness. Own only M5 paths. |
 
