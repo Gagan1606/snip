@@ -1,12 +1,9 @@
 # Snip Design
 
-Status: proposed; decisions marked **Needs choice** are open for the project owner.
-
-This design is based on [`SPECS.md`](./SPECS.md), which is the requirements file present in the repository. The requested `SPEC.md` was not present. The repository currently has no application source, dependency manifest, deployment files, or environment template, so technology choices below are proposals rather than descriptions of an existing implementation.
 
 ## 1. Architecture
 
-Use a small TypeScript web application with a server-rendered or static frontend and a REST API in the same deployable service. The service owns validation, authentication, link management, redirects, and background workers. PostgreSQL is the source of truth. Redis is used for redirect caching, shared rate limits, and a lightweight durable click-event stream. Run one or more identical app instances behind a TLS-terminating reverse proxy/load balancer.
+Use a small TypeScript web application built on Express, with a server-rendered or static frontend and a REST API in the same deployable service. The service owns validation, authentication, link management, redirects, and background workers. PostgreSQL is the source of truth. Redis is used for redirect caching, shared rate limits, and a lightweight durable click-event stream. Run one or more identical app instances behind a TLS-terminating reverse proxy/load balancer.
 
 ```text
 Browser / visitor
@@ -25,10 +22,10 @@ This keeps the app as one operational unit while using the relational database a
 
 | Decision | Choice and reason | Two alternatives rejected | Status |
 |---|---|---|---|
-| Application shape | One deployable TypeScript service. Small scope, one-command local startup, and shared domain logic favor a modular monolith. | Separate frontend/API services add CORS and deployment coordination; serverless functions complicate persistent workers and local parity. | **Needs choice:** no language/framework is established in the repository. |
+| Application shape | One deployable TypeScript/Express service with a server-rendered UI. This keeps the project and its operational footprint small. | Separate frontend/API services add CORS and deployment coordination; serverless functions complicate persistent workers and local parity. | Chosen. |
 | Primary store | PostgreSQL for durable relational data, constraints, transactions, migrations, and atomic counters. | SQLite is less suitable for concurrent production writes/multiple instances; a document database weakens relational ownership and uniqueness enforcement. | Proposed; no existing DB choice was found. |
 | Cache and shared coordination | Redis for shared rate limits, redirect cache, and click stream. Cache failure degrades gracefully. | In-process memory is not shared or persistent; using PostgreSQL for every cache/rate-limit read increases load and contention. | Proposed; deployment availability/cost needs confirmation. |
-| Click processing | Publish click events to a Redis Stream and batch atomic increments into PostgreSQL from a worker. Redirect does not wait for the database update. | Synchronous DB increments can add redirect latency; an external queue adds an unnecessary third infrastructure service. | **Needs choice:** strict no-loss counting conflicts with counting never delaying a redirect during Redis failure. Current proposal is best-effort under Redis outage. |
+| Click processing | Enqueue click events in a Redis Stream and batch atomic increments into PostgreSQL asynchronously. Prefer redirect speed; tolerate losing a small number of clicks during Redis failure. Retain events for 24 hours and alert on worker lag. | Synchronous DB increments add redirect latency; a separate durable queue adds infrastructure and still cannot guarantee enqueue without affecting the redirect path. | Chosen. |
 | Session model | Opaque random server-side sessions stored in PostgreSQL; browser holds only an HttpOnly cookie. | Self-contained JWTs complicate immediate logout/revocation; browser local storage exposes bearer tokens to script injection. | Proposed. |
 | Link removal | Soft delete with `deleted_at`; query paths exclude deleted links, and cache is invalidated immediately. | Hard delete loses audit/restore capability; retaining deleted links in normal results violates not-found behavior. | Required by spec. |
 
@@ -59,7 +56,7 @@ Use UUIDv7 (or another non-sequential public identifier) for externally addressa
 - Composite index `(owner_id, created_at DESC, id DESC)` supports a user's newest-first cursor-paginated list.
 - Partial index on `expires_at` for active, expiring links can support later cleanup/maintenance; it is not required for code lookup correctness.
 - `code` lookup is the redirect hot path and must always be indexed. The unique index provides this.
-- Soft-deleted links remain unique, preventing immediate reuse of a code that could have been cached or shared. **Needs choice:** whether aliases/codes can ever be reused after deletion.
+- Soft-deleted links remain unique, preventing reuse while the record is retained. A code becomes reusable only after hard deletion, which is an explicit maintenance operation.
 
 ### `sessions`
 
@@ -70,7 +67,7 @@ Use UUIDv7 (or another non-sequential public identifier) for externally addressa
 
 Redis keys use fixed prefixes and TTLs; no per-process counters. Rate limit keys include client IP for anonymous/auth attempts or user ID for authenticated actions. Failed-login counters are keyed by a keyed hash of normalized email to reduce disclosure through Redis inspection.
 
-Click events use a Redis Stream partitioned or keyed by link ID, with consumer-group acknowledgements only after the database increment commits. The worker groups events by link and applies `click_count = click_count + N` in a transaction. Duplicate delivery is possible, so use stable event IDs and a small processed-event/deduplication record if at-least-once delivery is selected. **Needs choice:** that deduplication record adds storage/write cost; without it, worker crash between DB commit and stream ack can overcount. A compact `click_batches` table keyed by batch/event ID is the proposed correctness mechanism if counts must be exact.
+Click events use a Redis Stream with a consumer group. The worker groups events by link and applies `click_count = click_count + N` in a transaction, then acknowledges them. Use stable event IDs and a compact deduplication table to avoid overcounting if a worker crashes after committing but before acknowledging. Retain unprocessed stream entries for 24 hours; trim acknowledged entries and alert on lag. Some clicks may be lost if Redis is unavailable or entries exceed retention, which is acceptable to preserve redirect speed.
 
 ## 3. API design
 
@@ -111,8 +108,7 @@ Validation errors may include a stable `details` array of field/code pairs, neve
 - Signup and login accept email/password over HTTPS. Store only a salted slow password hash. Use generic login errors and a temporary lockout after the configured failure threshold.
 - Set an opaque, cryptographically random session cookie with `Secure`, `HttpOnly`, `SameSite=Lax` (or stricter where compatible), path `/`, and a fixed expiry (proposed seven days). Rotate session on login; revoke the server record on logout. Do not place tokens in URLs or browser storage.
 - Require CSRF protection for cookie-authenticated state changes using a synchronizer token or strict origin check plus CSRF token. Restrict CORS to the configured frontend origin; same-origin deployment is preferred.
-- The spec has a single normal-user role and no team/tenant feature. Model each user as the ownership boundary; do not add role/tenant tables prematurely. Every link read, update, or delete query must include `owner_id = authenticated_user.id` in the database query itself. Return 404 on cross-user link access to avoid existence disclosure.
-- If future workspace/tenant support is chosen, add explicit `tenant_id` ownership and enforce it in repository/query methods (and consider PostgreSQL row-level security as defense in depth). It is currently out of scope.
+- The spec has no team, workspace, or tenant concept. Treat each authenticated user as an independent ownership boundary. Every link read, update, or delete query must include `owner_id = authenticated_user.id` in the database query itself. Return 404 on cross-user link access to avoid existence disclosure.
 
 ## 5. Security threat model (OWASP API Top 10 mapped to Snip)
 
@@ -134,8 +130,8 @@ Additional threats: XSS is mitigated with contextual output encoding and a restr
 ## 6. Caching, jobs, and failure handling
 
 - Cache active redirect records by code in Redis with TTL no later than the link expiry. On every cache hit, compare `expires_at` against current UTC time; expired entries return 410 even if the cache has not yet expired. Cache negative results only briefly, if at all.
-- Link creation populates or invalidates relevant keys as needed. Soft deletion commits in PostgreSQL then deletes the cache entry. To reduce stale redirects during a cache invalidation race, include a short cache TTL and optionally publish invalidations; correctness checks use a deletion marker/version if strict immediate invalidation is required. **Needs choice:** a bounded stale window is simpler; strict immediate deletion across concurrent requests needs stronger coordination.
-- Redis unavailable: skip cache, read PostgreSQL directly; skip best-effort click event enqueue while still redirecting; rate limiting must fail closed for auth/write endpoints and fail open for redirects only if Redis is unavailable (the latter risks abuse). **Needs choice:** fail-closed redirect throttling protects capacity but can make all redirects unavailable during Redis outage; fail-open preserves availability.
+- Link creation populates or invalidates relevant keys as needed. Soft deletion commits in PostgreSQL then deletes the cache entry. A bounded stale window is acceptable during concurrent deletion; keep cache TTL short enough to limit exposure and invalidate immediately after commit.
+- Redis unavailable: skip cache, read PostgreSQL directly; skip best-effort click event enqueue while still redirecting; fail open for redirect rate limiting to preserve availability. Auth and write rate limits fail closed, returning `503` while shared rate-limit state is unavailable.
 - PostgreSQL unavailable: management APIs return safe `503`; redirects return cache results only while valid, otherwise `503` rather than pretending a missing link. Do not serve stale link data past expiry. Health readiness becomes unhealthy.
 - Click worker uses bounded batches, exponential backoff with jitter for transient DB errors, maximum retry/alerting for poison events, and graceful shutdown. Stream retention/consumer lag are monitored. Redirect response never waits for click persistence.
 - Use short connection, query, and request deadlines. Retry only idempotent operations or operations protected by an idempotency key. Avoid retrying validation/auth failures. Bound retries to prevent retry storms.
@@ -145,17 +141,17 @@ Additional threats: XSS is mitigated with contextual output encoding and a restr
 
 - Emit one structured JSON request log with timestamp, level, request ID, method, route template (avoid raw URLs containing codes if policy requires), status, duration, outcome, and authenticated user ID where appropriate. Include tenant ID only if tenancy is later introduced. Never log passwords, cookies, session tokens, API keys, or destination query strings. Redact error metadata.
 - Metrics: request count and status by route template, latency histograms, redirect cache hit/miss, redirect result (redirect/not found/expired), rate-limit rejections, DB/Redis pool saturation and errors, click-stream lag/retries, worker batch size, and readiness status. Avoid user IDs, codes, or raw URLs as metric labels.
-- Add trace context propagation and spans for request, DB query, Redis call, and click-worker batch. Sample routine successful redirects; retain errors and slow requests at higher rates.
+- Use OpenTelemetry for trace context propagation and spans for request, DB query, Redis call, and click-worker batch. Export telemetry to Grafana-compatible observability services; sample routine successful redirects and retain errors and slow requests at higher rates.
 - `/health/live` checks only that the process can serve; `/health/ready` checks configured dependencies with strict short timeouts. Readiness returns dependency names/status, not connection strings or secrets. Protect health endpoints at the network layer or expose only the minimum public readiness detail.
 - Alert on elevated 5xx/latency, database pool exhaustion, Redis unavailability, sustained cache miss increase, click stream lag, and repeated login abuse.
 
 ## 8. Deployment, configuration, and migrations
 
-- Containerize the app; run as non-root and expose only the app port. Local development uses one documented command to start app, PostgreSQL, and Redis (Docker Compose is suggested by repository guidance). Production uses managed PostgreSQL/Redis where available, TLS ingress, and at least one app instance.
+- Containerize the app; run as non-root and expose only the app port. Local development uses one documented command to start app, PostgreSQL, and Redis through Docker Compose with local-only development credentials. Production deploys on Render with managed PostgreSQL/Redis where available and TLS ingress. Configure the public domain through environment settings when chosen; keep local development domain-agnostic.
 - Read configuration from environment variables, validate required values at startup, and fail with variable names but never values. Keep a sanitized `.env.example`; never read or commit `.env` or credentials.
 - Proposed settings: `PORT`, `DATABASE_URL`, `REDIS_URL`, `SESSION_SECRET` or key material, `PUBLIC_BASE_URL`, `FRONTEND_ORIGIN`, `NODE_ENV`, pool sizes/timeouts, session lifetime, rate-limit thresholds, log level, and telemetry exporter endpoint/credentials. Secret values come from the deployment secret manager, not the image or repository.
 - Apply versioned SQL migrations through a single controlled release step before app rollout. Migrations must be backward-compatible (expand then contract); do not have every app instance race to migrate. Verify migration status and take backups before risky changes. Document automated backup retention and a tested restore procedure.
-- CI on every push runs lint, typecheck, tests against real PostgreSQL/Redis, and production build. Deployment credentials are scoped to the required environment and not available to untrusted fork builds.
+- CI on every push runs lint, typecheck, unit tests, integration tests against real PostgreSQL/Redis, end-to-end tests, and production build. GitHub Actions is the proposed CI provider, with Render deploy hooks or its GitHub integration for deployment. Deployment credentials are scoped to protected branches/environments and not available to untrusted fork builds.
 - Pin container and dependency versions; generate an SBOM or dependency audit in CI if supported by the chosen platform.
 
 ## 9. Required resources and availability check
@@ -164,26 +160,22 @@ The repository inspection found only `docs/AGENTS.md` and `docs/SPECS.md` as pro
 
 | Resource / credential | Needed for | Present or verified here? |
 |---|---|---|
-| Node.js/TypeScript runtime and chosen framework | Build and run app | **Not provided/choice needed.** |
+| Node.js/TypeScript/Express runtime | Build and run app | TypeScript and Express chosen. |
 | PostgreSQL service and `DATABASE_URL` | Persistent users, links, sessions, migrations | **Not provided.** Local Compose and production DB must be selected/provisioned. |
 | Redis service and `REDIS_URL` | Shared cache, rate limits, click stream | **Not provided.** Persistence/retention configuration is also needed for click events. |
 | `SESSION_SECRET` / signing or encryption key material | Session security (if using keyed hashing/CSRF) | **Not provided.** Generate per environment and store in secret manager. |
-| Public base URL and frontend origin | Short link generation and CORS/CSRF allowlist | **Not provided; domain/origin decision needed.** |
-| HTTPS certificate and DNS control | Production TLS and public redirect domain | **Not provided/unknown.** Usually supplied by ingress/platform. | - will provide js before we start to write code 
-| Container runtime/registry and deployment environment | Production releases | **Not provided/unknown.** Select hosting/platform. |
-| CI provider and scoped deployment secrets | Build/test/deploy pipeline | **Not provided/unknown.** No workflow found. |
-| Metrics/log/trace backend and exporter credentials | Production observability | **Not provided/unknown.** Can run locally to stdout; production backend needs selection. | - r  talking abt observability? we are gonna use a tool like open telemetry and grafana, i will provide credentials before coding
+| Public base URL and frontend origin | Short link generation and CORS/CSRF allowlist | Exact domain to be supplied before implementation; configuration remains domain-agnostic until then. |
+| HTTPS certificate and DNS control | Production TLS and public redirect domain | Domain and provider credentials to be supplied before implementation; Render can provide TLS termination. |
+| Container runtime/registry and deployment environment | Production releases | Render selected; credentials to be supplied before implementation. |
+| CI provider and scoped deployment secrets | Build/test/deploy pipeline | GitHub Actions proposed; secrets to be provisioned before implementation. |
+| Metrics/log/trace backend and exporter credentials | Production observability | OpenTelemetry and Grafana selected; credentials to be supplied before implementation. |
 | Backup storage and restore access | NFR backup/restore procedure | **Not provided/unknown.** Choose retention, encryption, and restore owner. |
 | Email provider | None in v1; email verification/password reset are explicitly out of scope | Not required for current scope. |
 | External plugins | None required by this architecture | None detected or necessary. |
 
 No secret values should be pasted into this document. Provision values through the chosen platform's secret manager and expose only variable names in operational docs.
 
-## 10. Decisions for owner
+## 10. Remaining implementation inputs
 
-1. Confirm the application language/framework and whether the UI should be server-rendered in the same service. - yes and yes
-2. Confirm PostgreSQL and Redis as the production data/cache choices and identify their hosting providers. - yes and ill provide provider credentials just before writing the code
-3. Choose the click-count guarantee during Redis failure: best-effort counts with uninterrupted redirects, or stronger durability that may require a third durable queue/database write on the redirect path. - go w wtv feels sensible to u
-4. Choose redirect rate-limit behavior when Redis is down: fail open for availability or fail closed for abuse protection. - fail open
-5. Choose whether deletion immediately frees an alias/code, and whether a very short cache staleness window is acceptable during concurrent deletion.
-6. Provide/identify the domain, frontend origin, hosting/deployment platform, CI provider, telemetry backend, and backup target. - ill give these credentials just before we start writing code, render is the deployment platform, telemetry is done by otel and grafana, well decide the rest later 
+- Exact domain and frontend origin, plus provider credentials for PostgreSQL, Redis, Render, and OpenTelemetry/Grafana, will be supplied before implementation.
+- Select remaining backup target/retention details during implementation. GitHub Actions is the proposed CI provider.
