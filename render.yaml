@@ -1,0 +1,36 @@
+services:
+  - type: web
+    name: snip
+    runtime: docker
+    plan: starter
+    healthCheckPath: /health/ready
+    preDeployCommand: npm run db:deploy
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: TRUST_PROXY_HOPS
+        value: "1"
+      - key: DATABASE_URL
+        fromDatabase:
+          name: snip-postgres
+          property: connectionString
+      - key: REDIS_URL
+        fromService:
+          type: keyvalue
+          name: snip-redis
+          property: connectionString
+      - key: SESSION_SECRET
+        generateValue: true
+      - key: FRONTEND_ORIGIN
+        sync: false
+      - key: PUBLIC_BASE_URL
+        sync: false
+  - type: keyvalue
+    name: snip-redis
+    plan: starter
+databases:
+  - name: snip-postgres
+    plan: basic-256mb
+    databaseName: snip
+    user: snip
+    postgresMajorVersion: "17"

@@ -1,0 +1,50 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: snip
+      POSTGRES_USER: snip
+      POSTGRES_PASSWORD: snip_local_only
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U snip -d snip"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  app:
+    build: .
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    environment:
+      NODE_ENV: development
+      PORT: 3000
+      DATABASE_URL: postgresql://snip:snip_local_only@postgres:5432/snip?schema=public
+      REDIS_URL: redis://redis:6379
+      SESSION_SECRET: local-only-development-secret-change-this-32chars
+      FRONTEND_ORIGIN: http://localhost:3000
+      PUBLIC_BASE_URL: http://localhost:3000
+    command: ["sh", "-c", "npm run db:deploy && npm run dev -- --host 0.0.0.0"]
+    ports:
+      - "3000:3000"
+
+volumes:
+  postgres_data:
+  redis_data:
