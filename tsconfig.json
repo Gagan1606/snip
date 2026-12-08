@@ -11,7 +11,9 @@
     "forceConsistentCasingInFileNames": true,
     "types": ["node"],
     "outDir": "dist",
-    "rootDir": "."
+    "rootDir": ".",
+    "allowImportingTsExtensions": true
+
   },
   "include": [
     "src/**/*.ts",
