@@ -8,13 +8,15 @@ datasource db {
 }
 
 model User {
-  id              String    @id @default(uuid()) @db.Uuid
-  emailNormalized String    @unique @map("email_normalized") @db.VarChar(320)
-  passwordHash    String    @map("password_hash") @db.Text
-  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt       DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
-  lockedUntil     DateTime? @map("locked_until") @db.Timestamptz(6)
-  sessions        Session[]
+  id                 String              @id @default(uuid()) @db.Uuid
+  emailNormalized    String              @unique @map("email_normalized") @db.VarChar(320)
+  passwordHash       String              @map("password_hash") @db.Text
+  createdAt          DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime            @updatedAt @map("updated_at") @db.Timestamptz(6)
+  lockedUntil        DateTime?           @map("locked_until") @db.Timestamptz(6)
+  sessions           Session[]
+  links              Link[]
+  idempotencyRecords IdempotencyRecord[]
 
   @@map("users")
 }
@@ -31,4 +33,37 @@ model Session {
 
   @@index([userId, expiresAt])
   @@map("sessions")
+}
+
+model Link {
+  id             String    @id @default(uuid()) @db.Uuid
+  ownerId        String    @map("owner_id") @db.Uuid
+  code           String    @unique @db.VarChar(20)
+  destinationUrl String    @map("destination_url") @db.VarChar(2048)
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  expiresAt      DateTime? @map("expires_at") @db.Timestamptz(6)
+  deletedAt      DateTime? @map("deleted_at") @db.Timestamptz(6)
+  clickCount     BigInt    @default(0) @map("click_count")
+  owner          User      @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+
+  @@index([ownerId, createdAt(sort: Desc), id(sort: Desc)])
+  @@index([expiresAt])
+  @@map("links")
+}
+
+model IdempotencyRecord {
+  id             String   @id @default(uuid()) @db.Uuid
+  ownerId        String   @map("owner_id") @db.Uuid
+  operation      String   @db.VarChar(16)
+  key            String   @db.VarChar(128)
+  requestHash    String   @map("request_hash") @db.Char(64)
+  responseStatus Int      @map("response_status") @db.SmallInt
+  responseBody   Json?    @map("response_body")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  expiresAt      DateTime @map("expires_at") @db.Timestamptz(6)
+  owner          User     @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+
+  @@unique([ownerId, operation, key])
+  @@index([expiresAt])
+  @@map("idempotency_records")
 }

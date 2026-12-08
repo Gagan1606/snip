@@ -3,6 +3,7 @@ import pino from "pino";
 import { pinoHttp } from "pino-http";
 import { loadConfig } from "./config/env.js";
 import { authRoutes } from "./auth/routes.js";
+import { linksRoutes } from "./api/v1/links.js";
 import { healthRoutes } from "./health/routes.js";
 import { errorHandler, notFound } from "./middleware/errors.js";
 import { requestId } from "./middleware/request-id.js";
@@ -30,11 +31,18 @@ export function createApp(overrides: Partial<AppConfig> = {}) {
       "POST /api/v1/auth/login": "POST /api/v1/auth/login",
       "POST /api/v1/auth/logout": "POST /api/v1/auth/logout",
       "GET /api/v1/me": "GET /api/v1/me",
+      "POST /api/v1/links": "POST /api/v1/links",
+      "GET /api/v1/links": "GET /api/v1/links",
+      "DELETE /api/v1/links/": "DELETE /api/v1/links/{id}",
       "GET /health/live": "GET /health/live",
       "GET /health/ready": "GET /health/ready",
     };
-    const path = req.url.split("?", 1)[0];
-    req.logRoute = routes[`${req.method} ${path}`] ?? "unmatched";
+    const path = req.url.split("?", 1)[0] ?? "";
+    req.logRoute =
+      routes[`${req.method} ${path}`] ??
+      (req.method === "DELETE" && /^\/api\/v1\/links\/[^/]+$/.test(path)
+        ? "DELETE /api/v1/links/{id}"
+        : "unmatched");
     next();
   });
   app.use(
@@ -68,7 +76,7 @@ export function createApp(overrides: Partial<AppConfig> = {}) {
       res.setHeader("Access-Control-Allow-Methods", "GET,POST,DELETE,OPTIONS");
       res.setHeader(
         "Access-Control-Allow-Headers",
-        "Content-Type,X-CSRF-Token,X-Request-Id",
+        "Content-Type,Idempotency-Key,X-CSRF-Token,X-Request-Id",
       );
       return res.status(204).end();
     }
@@ -76,6 +84,7 @@ export function createApp(overrides: Partial<AppConfig> = {}) {
   });
   app.use(express.json({ limit: "16kb", strict: true }));
   app.use("/api/v1", authRoutes(config));
+  app.use("/api/v1", linksRoutes(config));
   app.use("/health", healthRoutes);
   app.use(notFound);
   app.use(errorHandler);
