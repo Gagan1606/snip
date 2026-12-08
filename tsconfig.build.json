@@ -1,6 +1,11 @@
 {
   "extends": "./tsconfig.json",
-  "compilerOptions": { "rootDir": "src", "outDir": "dist", "noEmit": false },
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "dist",
+    "noEmit": false,
+    "rewriteRelativeImportExtensions": true
+  },
   "include": ["src/**/*.ts", "src/generated/prisma/**/*.ts"],
   "exclude": ["node_modules", "dist", "src/**/*.test.ts"]
 }
