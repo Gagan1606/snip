@@ -6,7 +6,7 @@ services:
       POSTGRES_USER: snip
       POSTGRES_PASSWORD: snip_local_only
     ports:
-      - "5432:5432"
+      - "5656:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
@@ -19,7 +19,7 @@ services:
     image: redis:7-alpine
     command: ["redis-server", "--appendonly", "yes"]
     ports:
-      - "6379:6379"
+      - "6380:6379"
     volumes:
       - redis_data:/data
     healthcheck:
@@ -36,8 +36,8 @@ services:
     environment:
       NODE_ENV: development
       PORT: 3000
-      DATABASE_URL: postgresql://snip:snip_local_only@localhost:5432/snip?schema=public
-      REDIS_URL: redis://localhost:6379
+      DATABASE_URL: postgresql://snip:snip_local_only@postgres:5656/snip?schema=public
+      REDIS_URL: redis://redis:6380
       SESSION_SECRET: local-only-development-secret-change-this-32chars
       FRONTEND_ORIGIN: http://localhost:3000
       PUBLIC_BASE_URL: http://localhost:3000

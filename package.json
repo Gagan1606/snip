@@ -44,6 +44,7 @@
     "@types/node": "^22.18.0",
     "eslint": "^9.35.0",
     "globals": "^16.4.0",
+    "playwright": "^1.65.2",
     "prettier": "^3.6.2",
     "prisma": "^7.0.0",
     "redis-cli": "^2.1.2",
