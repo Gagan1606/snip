@@ -36,8 +36,8 @@ services:
     environment:
       NODE_ENV: development
       PORT: 3000
-      DATABASE_URL: postgresql://snip:snip_local_only@postgres:5432/snip?schema=public
-      REDIS_URL: redis://redis:6379
+      DATABASE_URL: postgresql://snip:snip_local_only@localhost:5432/snip?schema=public
+      REDIS_URL: redis://localhost:6379
       SESSION_SECRET: local-only-development-secret-change-this-32chars
       FRONTEND_ORIGIN: http://localhost:3000
       PUBLIC_BASE_URL: http://localhost:3000
