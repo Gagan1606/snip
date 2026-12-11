@@ -9,6 +9,7 @@ import { errorHandler, notFound } from "./middleware/errors.js";
 import { requestId } from "./middleware/request-id.js";
 import { securityHeaders } from "./middleware/security.js";
 import type { AppConfig } from "./config/env.js";
+import { webRoutes } from "./web/routes.js";
 
 export function createApp(overrides: Partial<AppConfig> = {}) {
   const config: AppConfig = { ...loadConfig(), ...overrides };
@@ -86,6 +87,7 @@ export function createApp(overrides: Partial<AppConfig> = {}) {
   app.use("/api/v1", authRoutes(config));
   app.use("/api/v1", linksRoutes(config));
   app.use("/health", healthRoutes);
+  app.use(webRoutes());
   app.use(notFound);
   app.use(errorHandler);
   return app;
