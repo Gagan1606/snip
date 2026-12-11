@@ -15,9 +15,9 @@ if (!process.env.TEST_REDIS_URL) {
 //   );
 // }
 
-const database = new URL(process.env.TEST_DATABASE_URL);
-const databaseName = database.pathname.split("/").at(-1) ?? "";
-const schemaName = database.searchParams.get("schema") ?? "";
+// const database = new URL(process.env.TEST_DATABASE_URL);
+// const databaseName = database.pathname.split("/").at(-1) ?? "";
+// const schemaName = database.searchParams.get("schema") ?? "";
 // if (
 //   !/(^|_)test($|_)/i.test(databaseName) &&
 //   !/(^|_)test($|_)/i.test(schemaName)
@@ -28,6 +28,6 @@ const schemaName = database.searchParams.get("schema") ?? "";
 // }
 
 process.env.NODE_ENV = "test";
-console.log("setup is fine")
+// console.log("setup is fine")
 // process.env.DATABASE_URL = process.env.TEST_DATABASE_URL;
 // process.env.REDIS_URL = process.env.TEST_REDIS_URL;
