@@ -5,6 +5,7 @@ import { loadConfig } from "./config/env.js";
 import { authRoutes } from "./auth/routes.js";
 import { linksRoutes } from "./api/v1/links.js";
 import { healthRoutes } from "./health/routes.js";
+import { redirectRoutes } from "./redirect/routes.js";
 import { errorHandler, notFound } from "./middleware/errors.js";
 import { requestId } from "./middleware/request-id.js";
 import { securityHeaders } from "./middleware/security.js";
@@ -88,6 +89,7 @@ export function createApp(overrides: Partial<AppConfig> = {}) {
   app.use("/api/v1", linksRoutes(config));
   app.use("/health", healthRoutes);
   app.use(webRoutes());
+  app.use(redirectRoutes);
   app.use(notFound);
   app.use(errorHandler);
   return app;
