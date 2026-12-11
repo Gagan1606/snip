@@ -15,7 +15,7 @@ if (!process.env.TEST_REDIS_URL) {
 //   );
 // }
 
-const database = new URL(process.env.TEST_DATABASE_URL);
+// const database = new URL(process.env.TEST_DATABASE_URL);
 // const databaseName = database.pathname.split("/").at(-1) ?? "";
 // const schemaName = database.searchParams.get("schema") ?? "";
 // if (
